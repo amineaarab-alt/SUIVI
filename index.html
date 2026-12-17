@@ -109,6 +109,21 @@
   .prog-cell{display:flex;align-items:center;gap:.6rem}
   .prog-num{font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums;min-width:34px}
 
+  /* ---- NOUVEAU : indicateurs de phases ---- */
+  .phases-cell{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .phase-dot{
+    display:inline-block;width:12px;height:12px;border-radius:50%;
+    cursor:help;flex-shrink:0;transition:transform .15s;
+    box-shadow:0 0 0 1px rgba(15,23,42,.08);
+  }
+  .phase-dot:hover{transform:scale(1.25)}
+  .phase-dot.s-obtenu{background:#16a34a}
+  .phase-dot.s-en-cours{background:#2563eb}
+  .phase-dot.s-a-demander{background:#d97706}
+  .phase-dot.s-refuse{background:#dc2626}
+  .phase-dot.s-non-defini{background:#cbd5e1}
+  .phases-count{font-size:.72rem;color:var(--muted);font-weight:600;margin-left:4px;font-variant-numeric:tabular-nums}
+
   .empty{padding:3rem 1rem;text-align:center;color:var(--muted);font-size:.9rem}
   .empty span{display:block;font-size:2rem;margin-bottom:.5rem;opacity:.5}
 
@@ -220,7 +235,18 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Chantier</th><th>Société</th><th>Période</th><th>Avancement</th><th>Tâches</th><th>Autorisations</th><th>Statut</th><th></th></tr></thead>
+            <thead>
+              <tr>
+                <th>Chantier</th>
+                <th>Société</th>
+                <th>Période</th>
+                <th title="Moyenne pondérée : tâches + phases d'autorisation">Avancement global</th>
+                <th>Tâches</th>
+                <th title="6 phases standard (autorisation de construire → réception définitive)">Phases (6)</th>
+                <th>Statut</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody id="tbodyChantiers"></tbody>
           </table>
         </div>
@@ -505,6 +531,18 @@ const HEADERS = {
 };
 
 /* =========================================================
+   PHASES D'AUTORISATION MAROCAINES (ordre chronologique)
+   ========================================================= */
+const PHASES_STANDARD = [
+  'Autorisation de construire',
+  "Déclaration d'ouverture de chantier",
+  'Réception provisoire',
+  "Déclaration d'achèvement des travaux",
+  "Permis d'habiter / Certificat de conformité",
+  'Réception définitive'
+];
+
+/* =========================================================
    STOCKAGE : fichier Excel dans un dépôt GitHub
    ========================================================= */
 const GITHUB_DEFAUT = { owner: '', repo: '', path: 'data/suivi-chantier.xlsx', branch: 'main' };
@@ -787,6 +825,9 @@ function slug(s){
   return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
     .replace(/\s+/g,'-').toLowerCase();
 }
+function normaliserNom(s){
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+}
 function idEq(a,b){ return String(a) === String(b); }
 function fmtDate(iso){ if(!iso) return '—'; const [y,m,d] = iso.split('-'); return `${d}/${m}/${y}`; }
 function aujourdhui(){ return new Date().toISOString().slice(0,10); }
@@ -795,6 +836,63 @@ function nomChantier(id){ const c = state.chantiers.find(x => idEq(x.id, id)); r
 function societeDuChantier(id){ const c = state.chantiers.find(x => idEq(x.id, id)); if(!c) return null; return state.societes.find(s => idEq(s.id, c.societeId)) || null; }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
 function excelDispo(){ return typeof XLSX !== 'undefined'; }
+
+/* =========================================================
+   PHASES & AVANCEMENT GLOBAL DU PROJET
+   ========================================================= */
+/* Associe chaque phase standard à une éventuelle autorisation du chantier. */
+function phasesDuChantier(chantierId){
+  const auths = state.autorisations.filter(a => idEq(a.chantierId, chantierId));
+  const utilisees = new Set();
+  return PHASES_STANDARD.map(nomStd => {
+    const stdNorm = normaliserNom(nomStd);
+    /* Correspondance exacte d'abord */
+    let match = auths.find(a => !utilisees.has(String(a.id)) && normaliserNom(a.nom) === stdNorm);
+    /* Puis correspondance partielle (dans un sens ou dans l'autre) */
+    if(!match){
+      match = auths.find(a => {
+        if(utilisees.has(String(a.id))) return false;
+        const an = normaliserNom(a.nom);
+        return an.includes(stdNorm) || stdNorm.includes(an);
+      });
+    }
+    if(match) utilisees.add(String(match.id));
+    return {
+      nom: nomStd,
+      auth: match || null,
+      statut: match ? match.statut : 'non défini'
+    };
+  });
+}
+
+/*
+  Avancement global du projet :
+  - Moyenne des tâches (0–100)
+  - Moyenne des phases définies (obtenu = 100, sinon 0)
+  - Moyenne pondérée 50/50 si les deux existent
+  - Sinon on prend ce qui est disponible
+*/
+function calculerAvancement(c){
+  const tasks = state.travaux.filter(t => idEq(t.chantierId, c.id));
+  const tasksAv = tasks.length
+    ? Math.round(tasks.reduce((a,t) => a + (t.statut === 'terminé' ? 100 : (Number(t.avancement) || 0)), 0) / tasks.length)
+    : null;
+
+  const phases = phasesDuChantier(c.id);
+  const phasesDefinies = phases.filter(p => p.auth !== null);
+  const phasesObtenues = phasesDefinies.filter(p => p.statut === 'obtenu').length;
+  const phasesAv = phasesDefinies.length
+    ? Math.round((phasesObtenues / phasesDefinies.length) * 100)
+    : null;
+
+  let global;
+  if(tasksAv === null && phasesAv === null) global = 0;
+  else if(tasksAv === null) global = phasesAv;
+  else if(phasesAv === null) global = tasksAv;
+  else global = Math.round((tasksAv + phasesAv) / 2);
+
+  return { global, tasksAv, phasesAv, phases, phasesObtenues, phasesDefinies: phasesDefinies.length };
+}
 
 /* =========================================================
    EXCEL HELPERS
@@ -1029,21 +1127,46 @@ function rendreChantiers(){
   liste.forEach(c => {
     const tasks = state.travaux.filter(t => idEq(t.chantierId, c.id));
     const done = tasks.filter(t => t.statut === 'terminé').length;
-    const av = tasks.length
-      ? Math.round(tasks.reduce((a,t) => a + (t.statut === 'terminé' ? 100 : (Number(t.avancement) || 0)), 0) / tasks.length)
-      : 0;
-    const auths = state.autorisations.filter(a => idEq(a.chantierId, c.id));
-    const authOk = auths.filter(a => a.statut === 'obtenu').length;
     const so = state.societes.find(s => idEq(s.id, c.societeId));
+
+    const avInfo = calculerAvancement(c);
+    const av = avInfo.global;
+
+    /* Détail pour le tooltip */
+    const parts = [];
+    if(avInfo.tasksAv !== null) parts.push(`Tâches : ${avInfo.tasksAv}%`);
+    if(avInfo.phasesAv !== null) parts.push(`Phases : ${avInfo.phasesAv}%`);
+    const avTooltip = `Avancement global : ${av}%\n${parts.join(' · ') || 'Aucune donnée'}`;
+
+    /* Dots des 6 phases */
+    const phasesHtml = avInfo.phases.map(p =>
+      `<span class="phase-dot s-${slug(p.statut)}" title="${esc(p.nom)} : ${esc(p.statut)}"></span>`
+    ).join('');
+    const phasesCountTxt = avInfo.phasesDefinies
+      ? `${avInfo.phasesObtenues}/${avInfo.phasesDefinies}`
+      : '—';
+    const phasesTooltip = avInfo.phases.map(p =>
+      `${p.nom} : ${p.statut}`
+    ).join('\n');
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td><div class="cell-main">${esc(c.nom)}</div><div class="cell-sub">${esc(c.adresse || '')}</div></td>
       <td><span class="dot" style="background:${so ? so.couleur : '#94a3b8'}"></span><span class="cell-sub">${esc(so ? so.nom : '—')}</span></td>
       <td class="nowrap"><span class="cell-sub">${fmtDate(c.debut)} → ${fmtDate(c.fin)}</span></td>
-      <td><div class="prog-cell"><div class="progress ${av>=100?'done':''}"><span style="width:${av}%"></span></div><span class="prog-num">${av}%</span></div></td>
+      <td title="${esc(avTooltip)}">
+        <div class="prog-cell">
+          <div class="progress ${av>=100?'done':''}"><span style="width:${av}%"></span></div>
+          <span class="prog-num">${av}%</span>
+        </div>
+      </td>
       <td class="nowrap"><span class="cell-sub">${done}/${tasks.length}</span></td>
-      <td class="nowrap"><span class="cell-sub">${authOk}/${auths.length}</span></td>
+      <td title="${esc(phasesTooltip)}">
+        <div class="phases-cell">
+          ${phasesHtml}
+          <span class="phases-count">${phasesCountTxt}</span>
+        </div>
+      </td>
       <td><span class="badge b-${slug(c.statut)}">${esc(c.statut)}</span></td>
       <td class="nowrap">
         <button class="btn btn-icon" data-edit-c="${c.id}" title="Modifier">✏️</button>
@@ -1243,7 +1366,6 @@ function ouvrirTravail(t = null){
   $('#tDebut').value = t ? (t.debut || '') : '';
   $('#tFin').value = t ? (t.fin || '') : '';
   $('#tStatut').value = t ? t.statut : 'à faire';
-  /* Avancement : arrondi à la dizaine la plus proche pour correspondre à la liste */
   const av = t ? Math.round((Number(t.avancement) || 0) / 10) * 10 : 0;
   $('#tAvancement').value = String(Math.min(100, Math.max(0, av)));
   let preselect = t ? t.chantierId : null;

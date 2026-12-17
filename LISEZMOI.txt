@@ -1,0 +1,48 @@
+SUIVI DE CHANTIER - FICHIER EXCEL SUR GITHUB
+============================================
+
+Principe : l'application (index.html) est hébergée sur votre site (oneapp.dev).
+Les données sont dans UN fichier Excel (.xlsx) de votre dépôt GitHub.
+L'application le lit au démarrage et le réécrit automatiquement 3 secondes
+après chaque modification (chaque enregistrement = une version GitHub).
+
+1) PRÉPARER GITHUB
+   a. Créez un dépôt (public ou privé).
+   b. Dans l'application, bouton « 📋 Format » puis « Télécharger le modèle »,
+      remplissez-le (ou utilisez votre propre Excel avec les mêmes feuilles :
+      societes, chantiers, travaux, autorisations, infos).
+   c. Déposez ce fichier dans le dépôt (ex : data/suivi-chantier.xlsx).
+      Si vous ne le déposez pas, il sera créé au premier enregistrement.
+
+2) CRÉER LE JETON (pour pouvoir enregistrer)
+   GitHub > Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens > Generate new token
+   - Repository access : "Only select repositories" > votre dépôt
+   - Permissions > Repository permissions > Contents : Read and write
+   Copiez le jeton (github_pat_...).
+
+3) METTRE L'APPLICATION EN LIGNE
+   Envoyez index.html sur oneapp.dev (seul fichier nécessaire).
+
+4) CONNECTER
+   Ouvrez l'application > bouton « ⚙ GitHub » > renseignez compte, dépôt,
+   chemin du fichier, branche, jeton > « Enregistrer et se connecter ».
+   Le jeton est conservé dans ce navigateur uniquement : chaque utilisateur
+   qui doit modifier les données le saisit une fois sur son appareil.
+   Sans jeton, l'application est en lecture seule.
+
+   Astuce : pour éviter de ressaisir compte/dépôt, renseignez-les dans la
+   ligne "GITHUB_DEFAUT" au début du script de index.html. NE METTEZ JAMAIS
+   le jeton dans le code : tout visiteur du site pourrait le lire.
+
+SÉCURITÉ
+- Dépôt public : tout le monde peut LIRE vos données (et l'historique).
+  Pour des données d'entreprise, utilisez un dépôt PRIVÉ ; chaque lecteur
+  aura alors aussi besoin d'un jeton (lecture au minimum).
+- Quiconque possède un jeton avec écriture peut modifier le fichier.
+
+LIMITES
+- Si deux personnes enregistrent en même temps, la seconde est prévenue et
+  la page se recharge avec la dernière version.
+- Les modifications des autres apparaissent toutes les 60 s (avec jeton).
+- GitHub limite le nombre de requêtes : usage normal sans problème.

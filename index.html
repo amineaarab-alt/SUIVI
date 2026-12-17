@@ -270,7 +270,7 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Intitulé</th><th>Organisme</th><th>Référence</th><th>Demande</th><th>Obtention</th><th>Expiration</th><th>Statut</th><th></th></tr></thead>
+            <thead><tr><th>Phase / Intitulé</th><th>Organisme</th><th>Référence</th><th>Demande</th><th>Obtention</th><th>Expiration</th><th>Statut</th><th></th></tr></thead>
             <tbody id="tbodyAuth"></tbody>
           </table>
         </div>
@@ -363,7 +363,21 @@
         <div class="field"><label for="tStatut">Statut</label>
           <select id="tStatut"><option value="à faire">À faire</option><option value="en cours">En cours</option><option value="terminé">Terminé</option></select>
         </div>
-        <div class="field"><label for="tAvancement">Avancement (%)</label><input type="number" id="tAvancement" min="0" max="100" step="5" value="0"></div>
+        <div class="field"><label for="tAvancement">Avancement (%)</label>
+          <select id="tAvancement">
+            <option value="0">0 %</option>
+            <option value="10">10 %</option>
+            <option value="20">20 %</option>
+            <option value="30">30 %</option>
+            <option value="40">40 %</option>
+            <option value="50">50 %</option>
+            <option value="60">60 %</option>
+            <option value="70">70 %</option>
+            <option value="80">80 %</option>
+            <option value="90">90 %</option>
+            <option value="100">100 %</option>
+          </select>
+        </div>
       </div>
     </div>
     <div class="dlg-foot">
@@ -379,7 +393,18 @@
     <div class="dlg-body">
       <input type="hidden" id="aId">
       <div class="field"><label for="aChantier">Chantier *</label><select id="aChantier" required></select></div>
-      <div class="field"><label for="aNom">Intitulé *</label><input type="text" id="aNom" required></div>
+      <div class="field">
+        <label for="aNom">Phase / Intitulé *</label>
+        <input list="authPhases" id="aNom" required autocomplete="off" placeholder="Choisir ou saisir une phase">
+        <datalist id="authPhases">
+          <option value="Autorisation de construire"></option>
+          <option value="Déclaration d'ouverture de chantier"></option>
+          <option value="Réception provisoire"></option>
+          <option value="Déclaration d'achèvement des travaux"></option>
+          <option value="Permis d'habiter / Certificat de conformité"></option>
+          <option value="Réception définitive"></option>
+        </datalist>
+      </div>
       <div class="row2">
         <div class="field"><label for="aOrg">Organisme</label><input type="text" id="aOrg"></div>
         <div class="field"><label for="aRef">Référence</label><input type="text" id="aRef"></div>
@@ -481,7 +506,6 @@ const HEADERS = {
 
 /* =========================================================
    STOCKAGE : fichier Excel dans un dépôt GitHub
-   Valeurs par défaut (modifiables aussi via le bouton « ⚙ GitHub ») :
    ========================================================= */
 const GITHUB_DEFAUT = { owner: '', repo: '', path: 'data/suivi-chantier.xlsx', branch: 'main' };
 const CFG_KEY = 'suivi-chantier-github-cfg';
@@ -489,11 +513,11 @@ const CFG_KEY = 'suivi-chantier-github-cfg';
 let cfg = chargerCfg();
 let state = JSON.parse(JSON.stringify(ETAT_VIDE));
 let saveTimer = null;
-let enLigne = false;       // lecture initiale réussie
-let lectureSeule = true;   // vrai tant qu'il n'y a pas de jeton
+let enLigne = false;
+let lectureSeule = true;
 let enEnvoi = false;
-let sha = null;            // version (sha) du fichier connue sur GitHub
-let dernierJson = '';      // dernier état identique à GitHub
+let sha = null;
+let dernierJson = '';
 let avertiLS = false;
 let pollTimer = null;
 
@@ -547,7 +571,6 @@ function normaliser(d){
   };
 }
 
-/* Lit le fichier sur GitHub. Retourne { etat, sha } ; etat = null si le fichier n'existe pas. */
 async function lireGithub(){
   const r = await fetch(urlContenu() + '?ref=' + encodeURIComponent(cfg.branch), { headers: entetes(), cache: 'no-store' });
   if(r.status === 404) return { etat: null, sha: null, absent: true };
@@ -559,7 +582,6 @@ async function lireGithub(){
   if(j.content){
     octets = b64VersBytes(j.content);
   }else{
-    /* fichier > 1 Mo : l'API ne renvoie pas le contenu, on le demande en brut */
     const r2 = await fetch(urlContenu() + '?ref=' + encodeURIComponent(cfg.branch),
       { headers: Object.assign(entetes(), { 'Accept': 'application/vnd.github.raw+json' }), cache: 'no-store' });
     if(!r2.ok) throw new Error('Lecture du fichier impossible (HTTP ' + r2.status + ')');
@@ -573,7 +595,7 @@ async function lireGithub(){
     try{
       etat = normaliser(parseWorkbook(wb));
     }catch(e){
-      if(/Aucune société/.test(e.message)) etat = normaliser(null);   // classeur vide = base vide
+      if(/Aucune société/.test(e.message)) etat = normaliser(null);
       else throw new Error("Le fichier Excel n'a pas le bon format : " + e.message);
     }
   }
@@ -587,7 +609,6 @@ function appliquer(res){
   rendre();
 }
 
-/* Enregistrement automatique (debounce 3 s : chaque enregistrement = un commit GitHub) */
 function autoSave(){
   if(!enLigne) return;
   if(JSON.stringify(state) === dernierJson) return;
@@ -623,7 +644,6 @@ async function envoyer(){
       body: JSON.stringify(corps)
     });
     if(r.status === 409 || r.status === 422){
-      /* le fichier a changé sur GitHub depuis notre dernière lecture */
       appliquer(await lireGithub());
       showSaveIndicator('⚠ Données rechargées', false);
       alerter("Quelqu'un d'autre a modifié le fichier en même temps. La page a été rechargée avec la dernière version : refaites votre dernière modification si besoin.");
@@ -667,20 +687,19 @@ async function demarrerEnLigne(){
         alerter("Le fichier « " + cfg.path + " » n'existe pas dans ce dépôt, et sans jeton je ne peux pas le créer. Ajoutez le fichier sur GitHub ou renseignez un jeton dans « ⚙ GitHub ».");
         return;
       }
-      appliquer({ etat: normaliser(null), sha: null });   // sera créé au premier enregistrement
+      appliquer({ etat: normaliser(null), sha: null });
     }else{
       appliquer(res);
     }
     enLigne = true;
     showSaveIndicator(lectureSeule ? '👁 Lecture seule (pas de jeton)' : '✓ Connecté à GitHub', lectureSeule);
     if(!lectureSeule){
-      /* récupère les modifications des autres utilisateurs toutes les 60 s */
       pollTimer = setInterval(async () => {
         if(!enLigne || saveTimer || enEnvoi) return;
         try{
           const j = await lireGithub();
           if(!j.absent && j.sha !== sha && !saveTimer && !enEnvoi) appliquer(j);
-        }catch(e){ /* réseau coupé : on réessaiera */ }
+        }catch(e){ /* réseau coupé */ }
       }, 60000);
     }
   }catch(e){
@@ -721,7 +740,6 @@ function showSaveIndicator(text, garder){
   if(!garder) el._hideTimer = setTimeout(() => el.classList.remove('show'), 4000);
 }
 
-/* Boîtes de dialogue intégrées (alert/confirm/prompt sont désactivés en page hébergée) */
 function boite(titre, texte, {confirmer=false, saisie=null}={}){
   return new Promise(resolve => {
     const dlg = $('#dlgMsg'), inp = $('#msgInput');
@@ -965,7 +983,6 @@ function rendre(){
     majFilterInfo();
   }
 
-  /* Enregistrement automatique après chaque rendu */
   autoSave();
 }
 
@@ -1226,7 +1243,9 @@ function ouvrirTravail(t = null){
   $('#tDebut').value = t ? (t.debut || '') : '';
   $('#tFin').value = t ? (t.fin || '') : '';
   $('#tStatut').value = t ? t.statut : 'à faire';
-  $('#tAvancement').value = t ? (t.avancement ?? 0) : 0;
+  /* Avancement : arrondi à la dizaine la plus proche pour correspondre à la liste */
+  const av = t ? Math.round((Number(t.avancement) || 0) / 10) * 10 : 0;
+  $('#tAvancement').value = String(Math.min(100, Math.max(0, av)));
   let preselect = t ? t.chantierId : null;
   if(!preselect){ const f = $('#filtreChantier').value; if(f !== 'tous') preselect = f; }
   remplirSelectChantier($('#tChantier'), preselect);
@@ -1603,9 +1622,22 @@ $('#btnDownloadTemplate').addEventListener('click', () => {
     travaux: [{ id:1, chantierId:11, nom:"Nom de la tâche", lot:"Gros œuvre",
       responsable:"Nom de l'entreprise", debut:"2024-01-15", fin:"2024-06-30",
       statut:"en cours", avancement:50 }],
-    autorisations: [{ id:101, chantierId:11, nom:"Permis de construire", organisme:"Commune",
-      reference:"PC-2024-001", demande:"2023-12-01", obtention:"2024-01-15",
-      expiration:"2027-01-15", statut:"obtenu" }]
+    autorisations: [
+      { id:101, chantierId:11, nom:"Autorisation de construire", organisme:"Commune",
+        reference:"PC-2024-001", demande:"2023-12-01", obtention:"2024-01-15",
+        expiration:"2027-01-15", statut:"obtenu" },
+      { id:102, chantierId:11, nom:"Déclaration d'ouverture de chantier", organisme:"Commune",
+        reference:"DOC-2024-001", demande:"2024-01-20", obtention:"2024-01-22",
+        expiration:"", statut:"obtenu" },
+      { id:103, chantierId:11, nom:"Réception provisoire", organisme:"Bureau de contrôle",
+        reference:"", demande:"2025-06-01", obtention:"", expiration:"", statut:"à demander" },
+      { id:104, chantierId:11, nom:"Déclaration d'achèvement des travaux", organisme:"Commune",
+        reference:"", demande:"", obtention:"", expiration:"", statut:"à demander" },
+      { id:105, chantierId:11, nom:"Permis d'habiter / Certificat de conformité", organisme:"Commune",
+        reference:"", demande:"", obtention:"", expiration:"", statut:"à demander" },
+      { id:106, chantierId:11, nom:"Réception définitive", organisme:"Maître d'ouvrage",
+        reference:"", demande:"", obtention:"", expiration:"", statut:"à demander" }
+    ]
   };
   XLSX.utils.book_append_sheet(wb, toSheet(template.societes, HEADERS.societes), 'societes');
   XLSX.utils.book_append_sheet(wb, toSheet(template.chantiers, HEADERS.chantiers), 'chantiers');
